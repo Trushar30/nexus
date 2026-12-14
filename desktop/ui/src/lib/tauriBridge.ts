@@ -33,10 +33,23 @@ export function createTauriBridge(): NexusBridge {
     runAction: (action) => call('run_action', { action }),
     stopRoute: (routeId) => call('stop_route', { routeId }),
     sendFiles: (to, files) => call('send_files', { to, files }),
+    pickFiles: () => call('pick_files'),
+    statPaths: (paths) => call('stat_paths', { paths }),
+    acceptFile: (id) => call('accept_file', { id }),
+    declineFile: (id) => call('decline_file', { id }),
+    cancelTransfer: (id) => call('cancel_transfer', { id }),
+    getTransfers: () => call('get_transfers'),
     setToggle: (id, on) => call('set_toggle', { id, on }),
+    getToggles: () => call('get_toggles'),
     dismissInsight: (id) => call('dismiss_insight', { id }),
     replyToNotification: (id, text) => call('reply_to_notification', { id, text }),
     askNex: (prompt) => call('ask_nex', { prompt }),
+    thisDevice: () => call('this_device'),
+    listPeers: () => call('list_peers'),
+    armPairing: () => call('arm_pairing'),
+    pairWith: (peer, code) => call('pair_with', { peer, code }),
+    unpair: (peer) => call('unpair', { peer }),
+    connectAddr: (addr) => call('connect_addr', { addr }),
     listen<E extends EventName>(event: E, cb: (payload: BridgeEvents[E]) => void) {
       let off: (() => void) | null = null;
       let cancelled = false;

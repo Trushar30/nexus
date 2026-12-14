@@ -81,6 +81,8 @@ fn main() {
     let shortcut = palette_shortcut();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, sc, event| {
@@ -118,9 +120,15 @@ fn main() {
                 clipboard_on,
                 clipboard,
                 user_name: user_name(),
+                watcher: Default::default(),
             });
             app.manage(nx.clone());
+            // Subscribe before anything can connect, then start the clipboard watcher.
             tauri::async_runtime::spawn(events::forward(handle.clone(), nx.clone()));
+            let _ = nx.watcher.set(clipboard::watch(handle.clone(), nx.clone()));
+            if let Some(w) = nx.watcher.get() {
+                w.set_active(nx.paired_connected() > 0);
+            }
 
             // ---- tray + shortcut ----
             tray::install(&handle)?;
@@ -137,6 +145,16 @@ fn main() {
             }
             Ok(())
         })
+        // Focus changes are the cheap moment to look at the clipboard (macOS/Linux).
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(_) = event {
+                if let Some(nx) = window.app_handle().try_state::<Arc<Nexus>>() {
+                    if let Some(w) = nx.watcher.get() {
+                        w.kick(clipboard::Kick::Focus);
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::get_profile,
             commands::get_devices,
@@ -147,6 +165,13 @@ fn main() {
             commands::run_action,
             commands::stop_route,
             commands::send_files,
+            commands::pick_files,
+            commands::stat_paths,
+            commands::accept_file,
+            commands::decline_file,
+            commands::cancel_transfer,
+            commands::get_transfers,
+            commands::get_toggles,
             commands::set_toggle,
             commands::dismiss_insight,
             commands::reply_to_notification,

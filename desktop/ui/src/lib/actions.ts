@@ -1,5 +1,6 @@
-import { getBridge, type ActionId, type DeviceId } from './bridge';
+import { getBridge, type ActionId, type DeviceId, type FileMeta } from './bridge';
 import type { IconName } from '../components/ui/Icon';
+import { showTransferToast } from './transfers';
 import { nexStore, toast } from './ui';
 
 export interface Command {
@@ -19,28 +20,38 @@ export const COMMANDS: Command[] = [
   { id: 'find-phone', label: 'Find phone', hint: 'Devices', icon: 'find', keywords: 'ring locate lost' },
 ];
 
-function pickFiles(): Promise<File[]> {
+function browserPick(): Promise<FileMeta[]> {
   return new Promise((resolve) => {
     const input = document.createElement('input');
     input.type = 'file';
     input.multiple = true;
-    input.onchange = () => resolve(Array.from(input.files ?? []));
+    input.onchange = () => resolve(Array.from(input.files ?? []).map((f) => ({ name: f.name, size: f.size })));
     input.click();
   });
 }
 
-export async function sendFiles(to: DeviceId, files: { name: string; size: number }[], toName: string) {
+/** Native picker on the desktop (real paths), `<input type=file>` in the browser. */
+export async function pickFiles(): Promise<FileMeta[]> {
+  const native = await (await getBridge()).pickFiles();
+  return native ?? browserPick();
+}
+
+/** Send files; each becomes a transfer whose toast is driven by `transfer` events. */
+export async function sendFiles(to: DeviceId, files: FileMeta[], toName: string) {
   if (files.length === 0) return;
   const bridge = await getBridge();
-  const t = await bridge.sendFiles(to, files);
-  toast({ id: t.id, title: `Sending ${t.name}`, body: `to ${toName}`, progress: 0, sticky: true });
+  try {
+    const ts = await bridge.sendFiles(to, files);
+    ts.forEach(showTransferToast);
+  } catch (e) {
+    toast({ title: `Couldn't send to ${toName}`, body: String(e), tone: 'warn' });
+  }
 }
 
 /** Run a command from anywhere (palette, island, quick panel) with feedback. */
 export async function runCommand(id: ActionId) {
   if (id === 'send-file-phone') {
-    const files = await pickFiles();
-    return sendFiles('phone', files.map((f) => ({ name: f.name, size: f.size })), 'Phone');
+    return sendFiles('phone', await pickFiles(), 'Phone');
   }
   const bridge = await getBridge();
   nexStore.set('thinking');

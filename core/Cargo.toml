@@ -16,12 +16,12 @@ path = "src/lib.rs"
 [features]
 default = []
 # Real OS clipboard via arboard (needs a desktop session; off for headless/CI builds).
-arboard = ["dep:arboard"]
+arboard = ["dep:arboard", "dep:png"]
 # Marks the FFI surface that will be exported through UniFFI to Swift/Kotlin later.
 uniffi = []
 
 [dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "fs"] }
 tokio-util = { version = "0.7", features = ["codec"] }
 futures = "0.3"
 bytes = "1"
@@ -39,7 +39,8 @@ rand = "0.8"
 hex = "0.4"
 thiserror = "1"
 tracing = "0.1"
-arboard = { version = "3", optional = true, default-features = false }
+arboard = { version = "3", optional = true, default-features = false, features = ["image-data"] }
+png = { version = "0.18", optional = true }
 
 [build-dependencies]
 prost-build = "0.13"

@@ -1,6 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useRef, useState } from 'react';
-import type { PhoneNotification } from '../../lib/bridge';
+import type { PhoneNotification, Transfer } from '../../lib/bridge';
 import { IslandContent } from './IslandContent';
 import type { IslandState } from './islandTypes';
 import styles from './Island.module.css';
@@ -22,10 +22,11 @@ interface IslandProps {
   notification: PhoneNotification;
   fps: number;
   devicesLive: number;
+  transfer?: Transfer | null;
 }
 
 /** The notch island: one black shape that morphs between states with a shared-layout spring. */
-export function Island({ state, onState, notification, fps, devicesLive }: IslandProps) {
+export function Island({ state, onState, notification, fps, devicesLive, transfer }: IslandProps) {
   const [hovered, setHovered] = useState(false);
   const leaveTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const shown: IslandState = state === 'idle' && hovered ? 'expanded' : state;
@@ -69,6 +70,7 @@ export function Island({ state, onState, notification, fps, devicesLive }: Islan
             notification={notification}
             fps={fps}
             devicesLive={devicesLive}
+            transfer={transfer}
           />
         </motion.div>
       </AnimatePresence>

@@ -1,6 +1,6 @@
 import { motion } from 'motion/react';
-import { useState } from 'react';
-import { isTauri, type Device, type MeshStats, type NexusBridge, type PhoneNotification } from '../../lib/bridge';
+import { useEffect, useState } from 'react';
+import { getBridge, isTauri, type Device, type MeshStats, type NexusBridge, type PhoneNotification, type Transfer } from '../../lib/bridge';
 import { useTransparentWindow } from '../../lib/desktop';
 import { useBridgeEvent, useLive } from '../../lib/hooks';
 import { spring } from '../../lib/motion';
@@ -39,10 +39,36 @@ export default function IslandView() {
   const [note, setNote] = useState(DEFAULT_NOTE);
   const stats = useLive('stats', loadStats, NO_STATS);
 
+  const [transfer, setTransfer] = useState<Transfer | null>(null);
+
   // Real phone notifications from the bridge pop the island when it is free.
   useBridgeEvent('notification', (n) => {
     setNote(n);
-    setState((s) => (s === 'idle' ? 'notification' : s));
+    setState((s) => (s === 'idle' || s === 'expanded' ? 'notification' : s));
+  });
+
+  // Opened by a file offer before this page loaded: show it.
+  useEffect(() => {
+    void getBridge()
+      .then((b) => b.getTransfers())
+      .then((ts) => {
+        const open = ts.find((t) => !t.done && (t.state === 'offered' || t.direction === 'in'));
+        if (open) {
+          setTransfer((cur) => cur ?? open);
+          setState((s) => (s === 'idle' ? 'file' : s));
+        }
+      });
+  }, []);
+
+  // Real transfers take the island while they run (offer → progress → saved).
+  useBridgeEvent('transfer', (t) => {
+    setTransfer((cur) => {
+      const live = !t.done;
+      if (cur && cur.id !== t.id && !cur.done && !live) return cur; // keep the running one
+      if (!live && cur?.id !== t.id) return cur; // an old one finished elsewhere
+      return t;
+    });
+    if (!t.done) setState((s) => (s === 'idle' || s === 'expanded' || s === 'file' ? 'file' : s));
   });
 
   const devices = useLive('devices', loadDevices, NO_DEVICES);
@@ -55,7 +81,14 @@ export default function IslandView() {
   if (isTauri) {
     return (
       <div className={styles.bare}>
-        <Island state={state} onState={setState} notification={note} fps={stats.fps} devicesLive={live} />
+        <Island
+          state={state}
+          onState={setState}
+          notification={note}
+          fps={stats.fps}
+          devicesLive={live}
+          transfer={transfer}
+        />
       </div>
     );
   }

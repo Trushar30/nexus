@@ -1,9 +1,10 @@
 import { LayoutGroup, motion } from 'motion/react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { NexPixel } from '../../components/nex/NexPixel';
 import { Icon, type IconName } from '../../components/ui/Icon';
 import { askNex } from '../../lib/actions';
 import { getBridge, type Device, type ToggleId } from '../../lib/bridge';
+import { useBridgeEvent } from '../../lib/hooks';
 import { spring } from '../../lib/motion';
 import { nexStore, toast } from '../../lib/ui';
 import { DeviceRow } from './DeviceRow';
@@ -42,6 +43,13 @@ export function QuickPanel({ devices, onClose }: { devices: Device[]; onClose: (
     share: false,
     dnd: false,
   });
+  // Real states (DND is synced across devices, so it can change from elsewhere).
+  useEffect(() => {
+    void getBridge()
+      .then((b) => b.getToggles())
+      .then((t) => setToggles((cur) => ({ ...cur, ...t })));
+  }, []);
+  useBridgeEvent('toggles', (t) => setToggles((cur) => ({ ...cur, ...t })));
   const [openRow, setOpenRow] = useState<string | null>(null);
   const [ask, setAsk] = useState('');
   const nex = nexStore.use((s) => s);

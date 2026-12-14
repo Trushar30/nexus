@@ -2,7 +2,8 @@ import { AnimatePresence, motion, useMotionValue, useSpring, type MotionValue } 
 import { useEffect, useRef, useState } from 'react';
 import { Icon, type IconName } from '../../components/ui/Icon';
 import { sendFiles } from '../../lib/actions';
-import type { Device, DeviceId } from '../../lib/bridge';
+import { getBridge, isTauri, type Device, type DeviceId } from '../../lib/bridge';
+import { listenTauri, type TauriDragPayload } from '../../lib/desktop';
 import { spring } from '../../lib/motion';
 import { toast } from '../../lib/ui';
 import styles from './DropOverlay.module.css';
@@ -143,6 +144,39 @@ export function DropOverlay({ devices, self }: { devices: Device[]; self: Device
       if (device) void sendFiles(device.id, files, device.name);
       else toast({ title: 'Drop onto a device to send' });
     };
+    // Desktop: the OS drop goes to Tauri (which knows the real paths), not to the DOM.
+    if (isTauri) {
+      const at = (p: TauriDragPayload) => {
+        const x = p.position.x / window.devicePixelRatio;
+        const y = p.position.y / window.devicePixelRatio;
+        px.set(x);
+        py.set(y);
+        const n = nearest(x, y);
+        if (n !== snappedRef.current) {
+          snappedRef.current = n;
+          setSnapped(n);
+        }
+      };
+      const offs = [
+        listenTauri<TauriDragPayload>('tauri://drag-enter', (p) => {
+          setOpen(true);
+          at(p);
+        }),
+        listenTauri<TauriDragPayload>('tauri://drag-over', at),
+        listenTauri('tauri://drag-leave', close),
+        listenTauri<TauriDragPayload>('tauri://drag-drop', (p) => {
+          at(p);
+          const to = snappedRef.current;
+          const device = targetsRef.current.find((d) => d.id === to);
+          close();
+          if (!device) return toast({ title: 'Drop onto a device to send' });
+          void getBridge()
+            .then((b) => b.statPaths(p.paths ?? []))
+            .then((files) => sendFiles(device.id, files, device.name));
+        }),
+      ];
+      return () => offs.forEach((off) => off());
+    }
     window.addEventListener('dragenter', onEnter);
     window.addEventListener('dragover', onOver);
     window.addEventListener('dragleave', onLeave);

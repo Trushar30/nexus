@@ -15,14 +15,15 @@ use quinn::{Connection, Endpoint};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tracing::{debug, info, warn};
 
-use crate::clipboard::{ClipboardEngine, ClipboardProvider};
+use crate::clipboard::{ClipContent, ClipboardEngine, ClipboardProvider};
+use crate::files::{self, FileTransfers, TransferInfo};
 use crate::discovery::{DiscoveredEvent, Discovery};
 use crate::error::{Error, Result};
 use crate::events::{DiscoveredPeer, NexusEvent, EVENT_CAPACITY};
 use crate::pairing::{self, ArmedCode, Exchange, PairingKeys, Role};
 use crate::proto::{
-    envelope::Payload, Capability, ClipboardUpdate, DeviceInfo, DeviceKind, Envelope, Hello, PairConfirm,
-    PairRequest, Ping, Pong,
+    envelope::Payload, Capability, ClipboardUpdate, DeviceInfo, DeviceKind, DeviceStatus, Envelope, Hello,
+    Notification, NotificationAction, PairConfirm, PairRequest, Ping, Pong,
 };
 use crate::store::{Identity, PairedDevice, Store};
 use crate::transport;
@@ -46,26 +47,36 @@ pub struct NodeConfig {
     /// Where accepted remote clipboard text is written.
     pub clipboard: Option<Arc<dyn ClipboardProvider>>,
     pub capabilities: Vec<Capability>,
+    /// Where received files are saved (`~/Downloads/Nexus` by default). Partial files live
+    /// in its `.partial/` subfolder until verified.
+    pub download_dir: PathBuf,
+    /// Test hook: sleep between file chunks so a transfer can be interrupted mid-way.
+    #[doc(hidden)]
+    pub file_chunk_delay: Option<Duration>,
 }
 
 impl NodeConfig {
     pub fn new(name: impl Into<String>, kind: DeviceKind, data_dir: impl Into<PathBuf>) -> Self {
+        let data_dir: PathBuf = data_dir.into();
+        let data_dir_fallback = || data_dir.join("downloads");
         Self {
             name: name.into(),
             kind,
-            data_dir: data_dir.into(),
+            data_dir: data_dir.clone(),
             listen: SocketAddr::from(([0, 0, 0, 0], 0)),
             discovery: true,
             clipboard: None,
-            capabilities: vec![Capability::Clipboard, Capability::Notifications],
+            capabilities: vec![Capability::Clipboard, Capability::Notifications, Capability::Files],
+            download_dir: files::default_download_dir().unwrap_or_else(data_dir_fallback),
+            file_chunk_delay: None,
         }
     }
 }
 
 /// A live connection to one peer.
 #[derive(Clone)]
-struct PeerLink {
-    conn: Connection,
+pub(crate) struct PeerLink {
+    pub(crate) conn: Connection,
     tx: mpsc::UnboundedSender<Envelope>,
     info: DeviceInfo,
     fp: [u8; 32],
@@ -97,7 +108,16 @@ struct PendingResp {
     mac_i_expected_fp: ([u8; 32], [u8; 32]),
 }
 
-struct Inner {
+/// This device's DND state, synced last-writer-wins.
+#[derive(Debug, Clone, Copy, Default)]
+struct Dnd {
+    on: bool,
+    /// Mirror DND to/from peers that also sync.
+    sync: bool,
+    changed_at_ms: u64,
+}
+
+pub(crate) struct Inner {
     me: DeviceInfo,
     fp: [u8; 32],
     identity: Identity,
@@ -114,9 +134,12 @@ struct Inner {
     provider: Option<Arc<dyn ClipboardProvider>>,
     next_id: AtomicU64,
     discovery: Mutex<Option<Discovery>>,
+    pub(crate) files: FileTransfers,
+    dnd: Mutex<Dnd>,
+    peer_status: Mutex<HashMap<String, DeviceStatus>>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
@@ -170,6 +193,9 @@ impl Node {
             provider: config.clipboard.clone(),
             next_id: AtomicU64::new(1),
             discovery: Mutex::default(),
+            files: FileTransfers::new(config.download_dir.clone(), config.file_chunk_delay),
+            dnd: Mutex::new(Dnd { on: false, sync: true, changed_at_ms: 0 }),
+            peer_status: Mutex::default(),
         });
 
         tokio::spawn(accept_loop(inner.clone()));
@@ -294,6 +320,9 @@ impl Node {
         if !link.is_paired() {
             return Err(Error::NotPaired(peer.to_string()));
         }
+        if matches!(env.payload, Some(Payload::Notification(_))) && link.info.kind == DeviceKind::Tv as i32 {
+            return Err(Error::Protocol("notifications are never routed to a TV".into()));
+        }
         self.inner.stamp(&mut env);
         link.tx.send(env).map_err(|_| Error::NotConnected(peer.to_string()))
     }
@@ -327,23 +356,123 @@ impl Node {
         result
     }
 
-    /// Report that the local clipboard changed (called by the platform clipboard watcher).
-    /// Broadcasts to every connected paired peer unless the change is an echo. Returns the
-    /// number of peers it was sent to.
+    /// Report that the local clipboard text changed (called by the platform clipboard
+    /// watcher). Broadcasts to every connected paired peer unless the change is an echo.
+    /// Returns the number of peers it was sent to.
     pub fn clipboard_changed(&self, text: &str) -> usize {
-        let Some(update) = self.inner.clipboard.local_changed(text) else {
+        self.clipboard_changed_content(&ClipContent::Text(text.to_owned()))
+    }
+
+    /// Like [`Self::clipboard_changed`] for any clipboard content (text or PNG image).
+    /// Content over the size limits (`clipboard::MAX_IMAGE_BYTES` / `MAX_TEXT_BYTES`) is
+    /// not sent.
+    pub fn clipboard_changed_content(&self, content: &ClipContent) -> usize {
+        let Some(update) = self.inner.clipboard.local_changed_content(content) else {
             return 0;
         };
-        let links: Vec<PeerLink> =
-            lock(&self.inner.peers).values().filter(|l| l.alive() && l.is_paired()).cloned().collect();
-        let mut sent = 0;
-        for l in links {
-            let env = self.inner.envelope(Payload::Clipboard(update.clone()));
-            if l.tx.send(env).is_ok() {
-                sent += 1;
-            }
+        self.inner.broadcast(|_| true, Payload::Clipboard(update))
+    }
+
+    /// Mirror a notification to every connected paired device except TVs (a TV never gets
+    /// notifications). Returns the number of devices it went to.
+    pub fn notify(&self, mut n: Notification) -> usize {
+        if n.id.is_empty() {
+            n.id = files::new_transfer_id();
         }
-        sent
+        if n.posted_at_ms == 0 {
+            n.posted_at_ms = now_ms();
+        }
+        self.inner.broadcast(|l| l.info.kind != DeviceKind::Tv as i32, Payload::Notification(n))
+    }
+
+    /// Answer a notification that `peer` mirrored to us (inline reply goes back to its origin).
+    pub async fn reply_to_notification(&self, peer: &str, notification_id: &str, text: &str) -> Result<()> {
+        let action = NotificationAction {
+            notification_id: notification_id.into(),
+            action_id: "reply".into(),
+            reply_text: text.into(),
+        };
+        self.send(peer, Envelope { payload: Some(Payload::NotificationAction(action)), ..Default::default() }).await
+    }
+
+    /// This device's Do Not Disturb state.
+    pub fn dnd(&self) -> bool {
+        lock(&self.inner.dnd).on
+    }
+
+    /// Turn DND on/off here and tell every paired peer. Peers that sync DND mirror it.
+    pub fn set_dnd(&self, on: bool) {
+        let changed = {
+            let mut d = lock(&self.inner.dnd);
+            let changed = d.on != on;
+            d.on = on;
+            d.changed_at_ms = now_ms().max(d.changed_at_ms + 1);
+            changed
+        };
+        let status = self.inner.status();
+        self.inner.broadcast(|_| true, Payload::Status(status));
+        if changed {
+            self.inner.emit(NexusEvent::DndChanged { on, from: None });
+        }
+    }
+
+    /// Whether this device mirrors DND to and from peers (default on).
+    pub fn set_dnd_sync(&self, sync: bool) {
+        lock(&self.inner.dnd).sync = sync;
+        let status = self.inner.status();
+        self.inner.broadcast(|_| true, Payload::Status(status));
+    }
+
+    pub fn dnd_sync(&self) -> bool {
+        lock(&self.inner.dnd).sync
+    }
+
+    /// Last status a peer reported (DND, ...).
+    pub fn peer_status(&self, peer: &str) -> Option<DeviceStatus> {
+        lock(&self.inner.peer_status).get(peer).copied()
+    }
+
+    /// Offer a file to a paired peer. Returns at once with the transfer's info; progress,
+    /// completion and failure arrive as `File*` events. If the peer is offline the offer
+    /// goes out when it reconnects.
+    pub async fn send_file(&self, peer: &str, path: impl AsRef<std::path::Path>) -> Result<TransferInfo> {
+        let link = ensure_link(&self.inner, peer).await?;
+        if !link.is_paired() {
+            return Err(Error::NotPaired(peer.to_string()));
+        }
+        files::send_file(&self.inner, peer, path.as_ref()).await
+    }
+
+    /// Accept an offered file (`NexusEvent::FileOffered`). Resumes from a partial file if
+    /// one exists.
+    pub fn accept_file(&self, transfer_id: &str) -> Result<()> {
+        files::start_receiving(&self.inner, transfer_id)
+    }
+
+    pub fn decline_file(&self, transfer_id: &str) -> Result<()> {
+        files::decline(&self.inner, transfer_id)
+    }
+
+    /// Cancel a transfer in either direction (partial data is deleted).
+    pub fn cancel_transfer(&self, transfer_id: &str) -> Result<()> {
+        files::cancel(&self.inner, transfer_id)
+    }
+
+    /// Where received files are saved.
+    pub fn download_dir(&self) -> &std::path::Path {
+        &self.inner.files.download_dir
+    }
+
+    /// Close the connection to `peer` without unpairing (it reconnects on discovery, on
+    /// `connect`, or when the peer dials us).
+    pub fn disconnect(&self, peer: &str) -> bool {
+        match lock(&self.inner.peers).get(peer) {
+            Some(link) => {
+                link.conn.close(0u32.into(), b"disconnect");
+                true
+            }
+            None => false,
+        }
     }
 
     /// Close all connections and stop announcing.
@@ -354,7 +483,7 @@ impl Node {
 }
 
 impl Inner {
-    fn emit(&self, ev: NexusEvent) {
+    pub(crate) fn emit(&self, ev: NexusEvent) {
         let _ = self.events.send(ev);
     }
 
@@ -376,12 +505,24 @@ impl Inner {
         }
     }
 
-    fn link(&self, peer: &str) -> Option<PeerLink> {
+    pub(crate) fn link(&self, peer: &str) -> Option<PeerLink> {
         lock(&self.peers).get(peer).filter(|l| l.alive()).cloned()
     }
 
+    /// Queue `payload` to every live paired link matching `filter`. Returns how many.
+    fn broadcast(&self, filter: impl Fn(&PeerLink) -> bool, payload: Payload) -> usize {
+        let links: Vec<PeerLink> =
+            lock(&self.peers).values().filter(|l| l.alive() && l.is_paired() && filter(l)).cloned().collect();
+        links.iter().filter(|l| l.tx.send(self.envelope(payload.clone())).is_ok()).count()
+    }
+
+    fn status(&self) -> DeviceStatus {
+        let d = *lock(&self.dnd);
+        DeviceStatus { dnd: d.on, dnd_sync: d.sync, dnd_changed_at_ms: d.changed_at_ms }
+    }
+
     /// Queue a payload on a peer's control stream regardless of pairing state.
-    fn send_raw(&self, peer: &str, payload: Payload) -> Result<()> {
+    pub(crate) fn send_raw(&self, peer: &str, payload: Payload) -> Result<()> {
         let link = self.link(peer).ok_or_else(|| Error::NotConnected(peer.to_string()))?;
         link.tx.send(self.envelope(payload)).map_err(|_| Error::NotConnected(peer.to_string()))
     }
@@ -550,12 +691,13 @@ async fn establish(inner: Arc<Inner>, conn: Connection, dialed: bool) -> Result<
 
     let peer_id = device.id.clone();
     let (tx, mut rx) = mpsc::unbounded_channel::<Envelope>();
+    let paired_flag = Arc::new(AtomicBool::new(paired));
     let link = PeerLink {
         conn: conn.clone(),
         tx,
         info: device.clone(),
         fp: peer_fp,
-        paired: Arc::new(AtomicBool::new(paired)),
+        paired: paired_flag.clone(),
         dialed_by_me: dialed,
     };
 
@@ -614,12 +756,45 @@ async fn establish(inner: Arc<Inner>, conn: Connection, dialed: bool) -> Result<
                 let _ = p.done.send(Err(Error::NotConnected(id2.clone())));
             }
             lock(&inner2.pending_resp).remove(&id2);
+            files::on_disconnected(&inner2, &id2);
             inner2.emit(NexusEvent::Disconnected { id: id2 });
         }
     });
 
+    // File data arrives on uni streams (accepted only once the peer is paired).
+    tokio::spawn(files::accept_streams(inner.clone(), conn.clone(), peer_id.clone(), paired_flag));
+
     inner.emit(NexusEvent::Connected { device, paired, addr });
+    if paired {
+        on_paired_link(&inner, &peer_id);
+    }
     Ok(peer_id)
+}
+
+/// A paired link is up: share our status and resume interrupted transfers.
+fn on_paired_link(inner: &Arc<Inner>, peer: &str) {
+    let _ = inner.send_raw(peer, Payload::Status(inner.status()));
+    files::on_connected(inner, peer);
+}
+
+fn on_status(inner: &Arc<Inner>, from: &str, st: DeviceStatus) {
+    lock(&inner.peer_status).insert(from.to_string(), st);
+    let applied = {
+        let mut d = lock(&inner.dnd);
+        if d.sync && st.dnd_sync && st.dnd_changed_at_ms > d.changed_at_ms {
+            // Adopt the peer's clock so the change is not bounced back as "newer".
+            d.changed_at_ms = st.dnd_changed_at_ms;
+            let changed = d.on != st.dnd;
+            d.on = st.dnd;
+            changed
+        } else {
+            false
+        }
+    };
+    inner.emit(NexusEvent::PeerStatus { from: from.to_string(), status: st });
+    if applied {
+        inner.emit(NexusEvent::DndChanged { on: st.dnd, from: Some(from.to_string()) });
+    }
 }
 
 fn handle(inner: &Arc<Inner>, from: &str, env: Envelope) {
@@ -647,16 +822,26 @@ fn handle(inner: &Arc<Inner>, from: &str, env: Envelope) {
         _ if !paired => warn!(peer = %from, "dropping message from unpaired peer"),
         Payload::Clipboard(update) => on_clipboard(inner, from, update),
         Payload::Notification(n) => {
-            inner.emit(NexusEvent::Notification { from: from.to_string(), notification: n })
+            // A TV never shows notifications, even if a peer sends one anyway.
+            if inner.me.kind != DeviceKind::Tv as i32 {
+                inner.emit(NexusEvent::Notification { from: from.to_string(), notification: n })
+            }
         }
+        Payload::NotificationAction(action) => {
+            inner.emit(NexusEvent::NotificationAction { from: from.to_string(), action })
+        }
+        Payload::Status(st) => on_status(inner, from, st),
+        Payload::FileOffer(o) => files::on_offer(inner, from, o),
+        Payload::FileAck(a) => files::on_ack(inner, from, a),
+        Payload::FileChunk(_) => debug!(peer = %from, "FileChunk on the control stream ignored (data uses uni streams)"),
         _ => inner.emit(NexusEvent::Message { from: from.to_string(), envelope: env }),
     }
 }
 
 fn on_clipboard(inner: &Arc<Inner>, from: &str, update: ClipboardUpdate) {
-    if let Some(text) = inner.clipboard.apply_remote(&update) {
+    if let Some(content) = inner.clipboard.apply_remote_content(&update) {
         if let Some(p) = &inner.provider {
-            if let Err(e) = p.set_text(&text) {
+            if let Err(e) = p.set(&content) {
                 inner.emit(NexusEvent::Error { message: format!("clipboard write failed: {e}") });
             }
         }
@@ -746,6 +931,7 @@ fn on_pair_confirm(inner: &Arc<Inner>, link: &PeerLink, c: PairConfirm) {
             }
             Some(InitState::AwaitAck { keys }) => match mark_paired(inner, link, &keys) {
                 Ok(dev) => {
+                    let _ = inner.send_raw(&peer, Payload::Status(inner.status()));
                     let _ = p.done.send(Ok(dev));
                 }
                 Err(e) => fail(p, e.to_string()),
@@ -771,6 +957,8 @@ fn on_pair_confirm(inner: &Arc<Inner>, link: &PeerLink, c: PairConfirm) {
             Ok(_) => {
                 lock(&inner.armed).take(); // one code, one pairing
                 let _ = inner.send_raw(&peer, confirm(inner, vec![], vec![], true, ""));
+                // After the confirm, so the initiator is paired when it reads this.
+                let _ = inner.send_raw(&peer, Payload::Status(inner.status()));
             }
             Err(e) => {
                 let _ = inner.send_raw(&peer, confirm(inner, vec![], vec![], false, "store failure"));

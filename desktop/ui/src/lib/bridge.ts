@@ -62,14 +62,61 @@ export interface PhoneNotification {
   text: string;
 }
 
+/**
+ * offered: incoming, waiting for this user to accept · waiting: outgoing, waiting for the
+ * peer to accept · active: bytes flowing · paused: connection dropped, resumes on reconnect
+ * · done: SHA-256 verified · failed: declined, cancelled or checksum mismatch.
+ */
+export type TransferState = 'offered' | 'waiting' | 'active' | 'paused' | 'done' | 'failed';
+
 export interface Transfer {
   id: string;
   name: string;
   from: DeviceId;
   to: DeviceId;
-  progress: number; // 0..1
+  progress: number; // 0..1, from real byte counts
   done: boolean;
+  direction: 'in' | 'out';
+  state: TransferState;
+  bytes: number;
+  total: number;
+  error?: string;
+  /** Where an incoming file was saved (desktop). */
+  path?: string;
+  peerName: string;
 }
+
+export interface FileMeta {
+  name: string;
+  size: number;
+  /** Absolute path (desktop picker / window drop). */
+  path?: string;
+}
+
+/** A device the core knows about, for the pairing screen. */
+export interface PeerInfo {
+  id: string;
+  name: string;
+  slot: DeviceId | null;
+  paired: boolean;
+  connected: boolean;
+  addrs: string[];
+  latencyMs: number | null;
+}
+
+export interface ThisDevice {
+  id: string;
+  name: string;
+  slot: DeviceId;
+  fingerprint: string;
+  addr: string | null;
+}
+
+export type PairingEvent =
+  | { state: 'armed'; code: string }
+  | { state: 'requested'; id: string; name: string }
+  | { state: 'paired'; id: string; name: string }
+  | { state: 'failed'; id: string; reason: string };
 
 export type ToggleId = 'extend' | 'control' | 'airmouse' | 'clipboard' | 'share' | 'dnd';
 
@@ -87,6 +134,8 @@ export interface Profile {
   thisDevice: DeviceId;
 }
 
+export type Toggles = Partial<Record<ToggleId, boolean>>;
+
 export interface BridgeEvents {
   devices: Device[];
   routes: Route[];
@@ -94,6 +143,8 @@ export interface BridgeEvents {
   activity: ActivityItem;
   notification: PhoneNotification;
   transfer: Transfer;
+  pairing: PairingEvent;
+  toggles: Toggles;
 }
 
 export type EventName = keyof BridgeEvents;
@@ -109,11 +160,29 @@ export interface NexusBridge {
   getInsights(): Promise<Insight[]>;
   runAction(action: ActionId): Promise<string>;
   stopRoute(routeId: string): Promise<void>;
-  sendFiles(to: DeviceId, files: { name: string; size: number }[]): Promise<Transfer>;
+  /** One transfer per file. Files need a `path` on the desktop. */
+  sendFiles(to: DeviceId, files: FileMeta[]): Promise<Transfer[]>;
+  /** Native file picker (desktop); null means "use a browser <input type=file>". */
+  pickFiles(): Promise<FileMeta[] | null>;
+  /** Metadata for paths dropped on a desktop window. */
+  statPaths(paths: string[]): Promise<FileMeta[]>;
+  acceptFile(id: string): Promise<void>;
+  declineFile(id: string): Promise<void>;
+  cancelTransfer(id: string): Promise<void>;
+  getTransfers(): Promise<Transfer[]>;
   setToggle(id: ToggleId, on: boolean): Promise<void>;
+  getToggles(): Promise<Toggles>;
   dismissInsight(id: string): Promise<void>;
   replyToNotification(id: string, text: string): Promise<void>;
   askNex(prompt: string): Promise<string>;
+  // pairing
+  thisDevice(): Promise<ThisDevice>;
+  listPeers(): Promise<PeerInfo[]>;
+  /** Arm a fresh 6-digit code on this device (valid 5 minutes, 3 attempts). */
+  armPairing(): Promise<string>;
+  pairWith(peer: string, code: string): Promise<PeerInfo>;
+  unpair(peer: string): Promise<boolean>;
+  connectAddr(addr: string): Promise<string>;
   listen<E extends EventName>(event: E, cb: (payload: BridgeEvents[E]) => void): Unlisten;
 }
 

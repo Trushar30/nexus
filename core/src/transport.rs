@@ -272,6 +272,7 @@ mod tests {
                 mime: "text/plain".into(),
                 origin: "mac".into(),
                 seq: 42,
+                data: vec![],
             }),
             Payload::Command(Command {
                 kind: CommandKind::ExtendToTv as i32,

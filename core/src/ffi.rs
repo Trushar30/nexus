@@ -124,6 +124,18 @@ fn flatten(ev: NexusEvent) -> FfiEvent {
         NexusEvent::Pong { id, rtt } => ("pong", id, format!("{:.2}", rtt.as_secs_f64() * 1000.0)),
         NexusEvent::ClipboardChanged { from, update } => ("clipboard", from, update.text),
         NexusEvent::Notification { from, notification } => ("notification", from, notification.title),
+        NexusEvent::NotificationAction { from, action } => ("notification_action", from, action.reply_text),
+        NexusEvent::PeerStatus { from, status } => ("peer_status", from, format!("dnd={}", status.dnd)),
+        NexusEvent::DndChanged { on, from } => ("dnd", from.unwrap_or_default(), on.to_string()),
+        NexusEvent::FileOffered(t) => ("file_offered", t.peer, format!("{}:{}:{}", t.id, t.size, t.name)),
+        NexusEvent::FileProgress { id, peer, bytes, total, .. } => ("file_progress", peer, format!("{id}:{bytes}:{total}")),
+        NexusEvent::FileInterrupted { id, peer, bytes, .. } => ("file_interrupted", peer, format!("{id}:{bytes}")),
+        NexusEvent::FileCompleted { id, peer, path, .. } => (
+            "file_completed",
+            peer,
+            format!("{id}:{}", path.map(|p| p.display().to_string()).unwrap_or_default()),
+        ),
+        NexusEvent::FileFailed { id, peer, reason, .. } => ("file_failed", peer, format!("{id}:{reason}")),
         NexusEvent::Message { from, .. } => ("message", from, String::new()),
         NexusEvent::Error { message } => ("error", String::new(), message),
     };

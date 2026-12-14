@@ -74,14 +74,39 @@ pub struct PhoneNotification {
     pub text: String,
 }
 
+/// One file transfer as the UI shows it (toasts, island, toast window).
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Transfer {
     pub id: String,
     pub name: String,
     pub from: &'static str,
     pub to: &'static str,
+    /// 0..1, from real byte counts.
     pub progress: f32,
+    /// Finished (successfully or not); see `state`.
     pub done: bool,
+    /// "in" (to this device) or "out".
+    pub direction: &'static str,
+    /// offered (incoming, waiting for accept) | waiting (outgoing, waiting for accept) |
+    /// active | paused (connection dropped, resumes on reconnect) | done | failed
+    pub state: &'static str,
+    pub bytes: u64,
+    pub total: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    /// Where an incoming file was saved.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Display name of the other device.
+    pub peer_name: String,
+}
+
+impl Transfer {
+    pub fn set_bytes(&mut self, bytes: u64) {
+        self.bytes = bytes.min(self.total);
+        self.progress = if self.total == 0 { 1.0 } else { (self.bytes as f64 / self.total as f64) as f32 };
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,10 +116,13 @@ pub struct Profile {
     pub this_device: &'static str,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FileMeta {
     pub name: String,
     pub size: u64,
+    /// Absolute path (Tauri drag-drop / native picker). Browser drops have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// Raw view of a core peer for pairing UIs (not part of bridge.ts yet).
@@ -162,7 +190,12 @@ pub struct Model {
     pub notification_from: HashMap<String, String>,
     pub toggles: HashMap<String, bool>,
     pub dismissed_insights: Vec<String>,
+    /// Live and recently finished transfers by id (finished ones are pruned).
+    pub transfers: HashMap<String, Transfer>,
 }
+
+/// Finished transfers kept for late-opening windows.
+const FINISHED_KEEP: usize = 20;
 
 impl Model {
     pub fn push_latency(&mut self, peer: &str, ms: u32) {
@@ -171,6 +204,19 @@ impl Model {
             self.latency_history.pop_front();
         }
         self.latency_history.push_back(ms);
+    }
+
+    /// Insert or replace a transfer, pruning old finished ones.
+    pub fn put_transfer(&mut self, t: Transfer) {
+        self.transfers.insert(t.id.clone(), t);
+        let mut finished: Vec<String> = self.transfers.values().filter(|t| t.done).map(|t| t.id.clone()).collect();
+        if finished.len() > FINISHED_KEEP {
+            finished.sort();
+            let excess = finished.len() - FINISHED_KEEP;
+            for id in finished.into_iter().take(excess) {
+                self.transfers.remove(&id);
+            }
+        }
     }
 
     pub fn push_activity(&mut self, kind: &'static str, text: String) -> ActivityItem {
@@ -191,6 +237,8 @@ pub struct Nexus {
     pub clipboard_on: Arc<AtomicBool>,
     pub clipboard: Arc<dyn nexus_core::clipboard::ClipboardProvider>,
     pub user_name: String,
+    /// Clipboard watcher (set once at startup; absent in tests).
+    pub watcher: std::sync::OnceLock<crate::clipboard::Watcher>,
 }
 
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -202,8 +250,22 @@ impl Nexus {
         slot_of_i32(self.node.info().kind).unwrap_or("mac")
     }
 
+    /// DND lives in the core (synced with peers).
     pub fn dnd(&self) -> bool {
-        lock(&self.model).toggles.get("dnd").copied().unwrap_or(false)
+        self.node.dnd()
+    }
+
+    /// Current toggle states for the quick panel.
+    pub fn toggles(&self) -> HashMap<String, bool> {
+        let mut t = lock(&self.model).toggles.clone();
+        t.insert("dnd".into(), self.node.dnd());
+        t.insert("clipboard".into(), self.clipboard_enabled());
+        t
+    }
+
+    /// Paired peers with a live connection.
+    pub fn paired_connected(&self) -> usize {
+        self.node.connected().into_iter().filter(|(_, paired)| *paired).count()
     }
 
     pub fn clipboard_enabled(&self) -> bool {
@@ -380,12 +442,12 @@ mod tests {
     //! The UI model backed by two real core nodes over loopback QUIC (no mDNS).
     use super::*;
     use nexus_core::clipboard::MemoryClipboard;
-    use nexus_core::proto::FileOffer;
-    use nexus_core::{Envelope, NexusEvent, NodeConfig, Payload};
+    use nexus_core::{NexusEvent, NodeConfig};
     use std::time::Duration;
 
     async fn node(name: &str, kind: DeviceKind, dir: &std::path::Path) -> Node {
         let mut c = NodeConfig::new(name, kind, dir.join(name));
+        c.download_dir = dir.join(name).join("Downloads");
         c.discovery = false;
         c.listen = "127.0.0.1:0".parse().unwrap();
         c.clipboard = Some(Arc::new(MemoryClipboard::default()));
@@ -418,6 +480,7 @@ mod tests {
             clipboard_on: Arc::new(AtomicBool::new(true)),
             clipboard: clip.clone(),
             user_name: "Rush".into(),
+            watcher: Default::default(),
         };
 
         // Before pairing: this Mac is live, the others are offline placeholders.
@@ -455,15 +518,21 @@ mod tests {
         )
         .await;
 
-        // Send: a FileOffer envelope arrives as a Message on the HP.
-        let offer = FileOffer { transfer_id: "t1".into(), name: "report.pdf".into(), size: 42, ..Default::default() };
-        let env = Envelope { payload: Some(Payload::FileOffer(offer)), ..Default::default() };
-        nx.node.send(&hp_id, env).await.unwrap();
-        wait_for(&mut hp_events, |e| {
-            matches!(e, NexusEvent::Message { envelope, .. }
-                if matches!(&envelope.payload, Some(Payload::FileOffer(o)) if o.name == "report.pdf"))
-        })
-        .await;
+        // Send: a real file offer reaches the HP as FileOffered; accepted, it lands in the
+        // HP's download dir, verified.
+        let src = dir.path().join("report.pdf");
+        std::fs::write(&src, vec![42u8; 300_000]).unwrap();
+        let info = nx.node.send_file(&hp_id, &src).await.unwrap();
+        wait_for(&mut hp_events, |e| matches!(e, NexusEvent::FileOffered(i) if i.name == "report.pdf")).await;
+        hp.accept_file(&info.id).unwrap();
+        wait_for(&mut hp_events, |e| matches!(e, NexusEvent::FileCompleted { path: Some(_), .. })).await;
+        assert_eq!(std::fs::read(hp.download_dir().join("report.pdf")).unwrap(), vec![42u8; 300_000]);
+
+        // DND is the core's and shows in the toggles.
+        assert!(!nx.toggles()["dnd"]);
+        nx.node.set_dnd(true);
+        assert!(nx.dnd() && nx.toggles()["dnd"]);
+        assert_eq!(nx.paired_connected(), 1);
 
         // Unpair: the slot drops back (paired record gone, connection closed).
         assert!(mac.unpair(&hp_id).unwrap());
@@ -471,5 +540,39 @@ mod tests {
 
         mac.shutdown();
         hp.shutdown();
+    }
+
+    #[test]
+    fn transfer_progress_and_pruning() {
+        let mut t = Transfer {
+            id: "a".into(),
+            name: "x".into(),
+            from: "mac",
+            to: "hp",
+            progress: 0.0,
+            done: false,
+            direction: "out",
+            state: "active",
+            bytes: 0,
+            total: 200,
+            error: None,
+            path: None,
+            peer_name: "HP".into(),
+        };
+        t.set_bytes(50);
+        assert_eq!((t.bytes, t.progress), (50, 0.25));
+        t.set_bytes(500);
+        assert_eq!((t.bytes, t.progress), (200, 1.0));
+        let mut empty = Transfer { total: 0, ..t.clone() };
+        empty.set_bytes(0);
+        assert_eq!(empty.progress, 1.0);
+
+        let mut m = Model::default();
+        m.put_transfer(Transfer { id: "live".into(), done: false, ..t.clone() });
+        for i in 0..30 {
+            m.put_transfer(Transfer { id: format!("done-{i:02}"), done: true, ..t.clone() });
+        }
+        assert_eq!(m.transfers.values().filter(|t| t.done).count(), FINISHED_KEEP);
+        assert!(m.transfers.contains_key("live"), "live transfers are never pruned");
     }
 }

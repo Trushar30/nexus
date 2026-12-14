@@ -1,7 +1,13 @@
 import { createStore } from './store';
 import type { NexState } from '../components/nex/faces';
 
-export type ToastTone = 'default' | 'success' | 'nex';
+export type ToastTone = 'default' | 'success' | 'nex' | 'warn';
+
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+  primary?: boolean;
+}
 
 export interface Toast {
   id: string;
@@ -9,6 +15,7 @@ export interface Toast {
   body?: string;
   tone: ToastTone;
   progress?: number; // 0..1, renders a bar
+  actions?: ToastAction[];
 }
 
 export const toastStore = createStore<Toast[]>([]);
@@ -24,7 +31,7 @@ export function dismissToast(id: string) {
 /** Show or update a toast. Passing an existing id updates it in place. */
 export function toast(t: Omit<Toast, 'id' | 'tone'> & { id?: string; tone?: ToastTone; sticky?: boolean }) {
   const id = t.id ?? Math.random().toString(36).slice(2);
-  const next: Toast = { id, title: t.title, body: t.body, tone: t.tone ?? 'default', progress: t.progress };
+  const next: Toast = { id, title: t.title, body: t.body, tone: t.tone ?? 'default', progress: t.progress, actions: t.actions };
   toastStore.set((ts) => {
     const exists = ts.some((x) => x.id === id);
     return exists ? ts.map((x) => (x.id === id ? next : x)) : [...ts.slice(-3), next];

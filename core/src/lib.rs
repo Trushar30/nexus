@@ -19,6 +19,7 @@ pub mod clipboard;
 pub mod discovery;
 pub mod error;
 pub mod events;
+pub mod files;
 pub mod node;
 pub mod pairing;
 pub mod store;
@@ -33,7 +34,9 @@ pub mod proto {
 }
 
 pub use error::{Error, Result};
+pub use clipboard::ClipContent;
 pub use events::NexusEvent;
+pub use files::{Direction, TransferInfo};
 pub use node::{Node, NodeConfig};
 pub use proto::{envelope::Payload, DeviceKind, Envelope};
 pub use store::PairedDevice;

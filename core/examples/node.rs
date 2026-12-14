@@ -17,8 +17,8 @@ use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
 use nexus_core::clipboard::{ClipboardProvider, MemoryClipboard};
-use nexus_core::proto::Notification;
-use nexus_core::{DeviceKind, Envelope, NexusEvent, Node, NodeConfig, Payload};
+use nexus_core::proto::{Notification, NotificationActionDef};
+use nexus_core::{DeviceKind, NexusEvent, Node, NodeConfig};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
 const HELP: &str = "\
@@ -28,7 +28,13 @@ commands:
   /pair <#|name|id> <code>   pair with a peer using the code it shows
   /code                      show a fresh pairing code on this device
   /ping [#|name|id]          measure RTT (all connected peers if omitted)
-  /notify <text>             send a test notification to paired peers
+  /notify <text>             send a test notification to paired peers (never TVs)
+  /reply <id> <text>         reply to a notification a peer mirrored here
+  /send <#|name|id> <path>   send a file (saved in the peer's Downloads/Nexus)
+  /accept <transfer>         accept an offered file (prefix of its id)
+  /decline <transfer>        decline an offered file
+  /cancel <transfer>         cancel a transfer in either direction
+  /dnd on|off                Do Not Disturb (mirrored to peers that sync DND)
   /quit
   anything else              synced to paired peers as clipboard text";
 
@@ -191,21 +197,52 @@ async fn run_command(node: &Node, line: &str) -> Result<bool> {
             }
         }
         "/notify" => {
-            let text = rest.join(" ");
-            for p in node.paired_devices()? {
-                let n = Notification {
-                    id: format!("demo-{}", rand_id()),
-                    app: "Nexus demo".into(),
-                    title: node.info().name.clone(),
-                    body: text.clone(),
-                    ..Default::default()
-                };
-                let env = Envelope { payload: Some(Payload::Notification(n)), ..Default::default() };
-                match node.send(&p.id, env).await {
-                    Ok(()) => println!("  sent to {}", p.name),
-                    Err(e) => println!("  {}: {e}", p.name),
-                }
+            let n = Notification {
+                id: format!("demo-{}", rand_id()),
+                app: "Nexus demo".into(),
+                title: node.info().name.clone(),
+                body: rest.join(" "),
+                actions: vec![NotificationActionDef { id: "reply".into(), label: "Reply".into(), accepts_text: true }],
+                ..Default::default()
+            };
+            println!("  sent to {} device(s)", node.notify(n));
+        }
+        "/reply" => {
+            let [id, words @ ..] = rest.as_slice() else { bail!("usage: /reply <notification id> <text>") };
+            let from = NOTES
+                .lock()
+                .unwrap()
+                .get(*id)
+                .cloned()
+                .ok_or_else(|| anyhow!("unknown notification {id}"))?;
+            node.reply_to_notification(&from, id, &words.join(" ")).await?;
+            println!("  replied");
+        }
+        "/send" => {
+            let [sel, path @ ..] = rest.as_slice() else { bail!("usage: /send <#|id> <path>") };
+            let id = resolve(node, sel)?;
+            let t = node.send_file(&id, path.join(" ")).await?;
+            TRANSFERS.lock().unwrap().push(t.id.clone());
+            println!("  offered {} ({} bytes) as {}", t.name, t.size, &t.id[..8]);
+        }
+        "/accept" | "/decline" | "/cancel" => {
+            let prefix = rest.first().ok_or_else(|| anyhow!("usage: {cmd} <transfer id prefix>"))?;
+            let id = TRANSFERS
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|t| t.starts_with(prefix))
+                .cloned()
+                .ok_or_else(|| anyhow!("no transfer {prefix}"))?;
+            match cmd {
+                "/accept" => node.accept_file(&id)?,
+                "/decline" => node.decline_file(&id)?,
+                _ => node.cancel_transfer(&id)?,
             }
+        }
+        "/dnd" => {
+            node.set_dnd(matches!(rest.first(), Some(&"on")));
+            println!("  dnd {}", if node.dnd() { "on" } else { "off" });
         }
         _ => println!("unknown command, try /help"),
     }
@@ -215,6 +252,11 @@ async fn run_command(node: &Node, line: &str) -> Result<bool> {
 fn rand_id() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
+
+/// notification id -> device that mirrored it; transfer ids seen (for /reply, /accept).
+static NOTES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+    std::sync::LazyLock::new(Default::default);
+static TRANSFERS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 fn print_event(ev: &NexusEvent) {
     match ev {
@@ -227,8 +269,36 @@ fn print_event(ev: &NexusEvent) {
         NexusEvent::PairingRequested { device } => println!("… {} is pairing with us", device.name),
         NexusEvent::Paired(d) => println!("✓ paired with {}", d.name),
         NexusEvent::PairingFailed { reason, .. } => println!("✗ pairing failed: {reason}"),
+        NexusEvent::ClipboardChanged { update, .. } if update.mime == "image/png" => {
+            println!("📋 clipboard ← image ({} bytes, seq {})", update.data.len(), update.seq)
+        }
         NexusEvent::ClipboardChanged { update, .. } => println!("📋 clipboard ← {:?} (seq {})", update.text, update.seq),
-        NexusEvent::Notification { notification: n, .. } => println!("🔔 {}: {} — {}", n.app, n.title, n.body),
+        NexusEvent::Notification { from, notification: n } => {
+            NOTES.lock().unwrap().insert(n.id.clone(), from.clone());
+            println!("🔔 {}: {} — {}   (/reply {} …)", n.app, n.title, n.body, n.id)
+        }
+        NexusEvent::NotificationAction { action, .. } => {
+            println!("↩ reply to {}: {:?}", action.notification_id, action.reply_text)
+        }
+        NexusEvent::PeerStatus { from, status } => println!("· {} dnd={}", &from[..12], status.dnd),
+        NexusEvent::DndChanged { on, from } => {
+            println!("☾ dnd {} {}", if *on { "on" } else { "off" }, from.as_deref().map(|f| format!("(from {})", &f[..12])).unwrap_or_default())
+        }
+        NexusEvent::FileOffered(t) => {
+            TRANSFERS.lock().unwrap().push(t.id.clone());
+            println!("📦 {} offers {} ({} bytes): /accept {} or /decline {}", &t.peer[..12], t.name, t.size, &t.id[..8], &t.id[..8])
+        }
+        NexusEvent::FileProgress { id, bytes, total, direction, .. } => {
+            println!("  {} {} {:>3}%", direction.as_str(), &id[..8], bytes * 100 / (*total).max(1))
+        }
+        NexusEvent::FileInterrupted { id, bytes, .. } => println!("⏸ {} interrupted at {bytes} bytes (resumes on reconnect)", &id[..8]),
+        NexusEvent::FileCompleted { id, path, resumed_from, .. } => println!(
+            "✓ {} done, sha-256 verified{}{}",
+            &id[..8],
+            path.as_ref().map(|p| format!(", saved to {}", p.display())).unwrap_or_default(),
+            if *resumed_from > 0 { format!(" (resumed at {resumed_from})") } else { String::new() }
+        ),
+        NexusEvent::FileFailed { id, reason, .. } => println!("✗ {} failed: {reason}", &id[..8]),
         NexusEvent::Message { from, envelope } => println!("✉ {} sent {:?}", &from[..12], envelope.payload),
         NexusEvent::Error { message } => println!("! {message}"),
         NexusEvent::Started { .. } | NexusEvent::PairingCodeArmed { .. } | NexusEvent::Pong { .. } => {}

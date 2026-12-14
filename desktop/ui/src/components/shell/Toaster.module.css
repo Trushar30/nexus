@@ -98,3 +98,43 @@
 .close:active {
   transform: scale(0.9);
 }
+
+.toast[data-tone='warn'] .badge {
+  background: #2c2210;
+  color: #ffb547;
+}
+
+.toast[data-tone='warn'] .fill {
+  background: #ffb547;
+}
+
+.actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.action {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  background: #26262a;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.action:hover {
+  background: #303035;
+}
+
+.action[data-primary='true'] {
+  background: var(--orange);
+  color: var(--orange-ink);
+}
+
+.action[data-primary='true']:hover {
+  background: #ff7d45;
+}

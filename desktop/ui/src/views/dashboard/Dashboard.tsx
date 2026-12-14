@@ -11,6 +11,7 @@ import { InsightCard } from './InsightCard';
 import { MeshCard } from './MeshCard';
 import { NexCard } from './NexCard';
 import { Placeholder } from './Placeholder';
+import PairingView from '../pairing/PairingView';
 import { TopBar, type Tab } from './TopBar';
 import styles from './Dashboard.module.css';
 
@@ -66,6 +67,8 @@ export default function Dashboard() {
             <GaugeCard fps={stats.fps} />
             <ActivityCard items={activity} />
           </main>
+        ) : tab === 'Mesh' ? (
+          <PairingView key="mesh" />
         ) : (
           <Placeholder key={tab} tab={tab} />
         )}

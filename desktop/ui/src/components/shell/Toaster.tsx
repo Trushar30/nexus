@@ -1,18 +1,20 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useBridgeEvent } from '../../lib/hooks';
 import { spring } from '../../lib/motion';
-import { dismissToast, toast, toastStore } from '../../lib/ui';
+import { showTransferToast } from '../../lib/transfers';
+import { dismissToast, toastStore } from '../../lib/ui';
 import { Icon } from '../ui/Icon';
 import { NexPixel } from '../nex/NexPixel';
 import styles from './Toaster.module.css';
 
-export function Toaster() {
+/** `transfers`: track file transfers as toasts (off in the island / toast windows, which
+ * show transfers themselves). */
+export function Toaster({ transfers = true }: { transfers?: boolean }) {
   const toasts = toastStore.use((s) => s);
 
-  // File transfers report progress through a single updating toast.
+  // Each file transfer is one toast updated in place from real byte counts.
   useBridgeEvent('transfer', (t) => {
-    if (t.done) toast({ id: t.id, title: `Sent ${t.name}`, tone: 'success' });
-    else toast({ id: t.id, title: `Sending ${t.name}`, progress: t.progress, sticky: true });
+    if (transfers) showTransferToast(t);
   });
 
   return (
@@ -33,7 +35,7 @@ export function Toaster() {
               {t.tone === 'nex' ? (
                 <NexPixel size={22} state="happy" />
               ) : (
-                <Icon name={t.tone === 'success' ? 'check' : 'sparkle'} size={14} />
+                <Icon name={t.tone === 'success' ? 'check' : t.progress !== undefined || t.actions ? 'file' : 'sparkle'} size={14} />
               )}
             </span>
             <span className={styles.text}>
@@ -47,6 +49,21 @@ export function Toaster() {
                     animate={{ scaleX: t.progress }}
                     transition={spring.gentle}
                   />
+                </span>
+              )}
+              {t.actions && (
+                <span className={styles.actions}>
+                  {t.actions.map((a) => (
+                    <motion.button
+                      key={a.label}
+                      className={styles.action}
+                      data-primary={a.primary ?? false}
+                      onClick={a.onClick}
+                      whileTap={{ scale: 0.92 }}
+                    >
+                      {a.label}
+                    </motion.button>
+                  ))}
                 </span>
               )}
             </span>

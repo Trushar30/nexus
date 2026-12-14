@@ -4,7 +4,8 @@ import { DotMatrixNumber } from '../../components/dot/DotMatrixNumber';
 import { NexPixel } from '../../components/nex/NexPixel';
 import { Icon } from '../../components/ui/Icon';
 import { askNex, COMMANDS, runCommand } from '../../lib/actions';
-import { getBridge, type PhoneNotification } from '../../lib/bridge';
+import { getBridge, type PhoneNotification, type Transfer } from '../../lib/bridge';
+import { acceptTransfer, cancelTransfer, declineTransfer, describe } from '../../lib/transfers';
 import { spring } from '../../lib/motion';
 import { nexStore, toast } from '../../lib/ui';
 import type { IslandState } from './islandTypes';
@@ -16,6 +17,8 @@ interface Props {
   notification: PhoneNotification;
   fps: number;
   devicesLive: number;
+  /** The real transfer to show in the file state (none: dev preview animation). */
+  transfer?: Transfer | null;
 }
 
 const QUICK = [
@@ -89,6 +92,75 @@ function Reply({ n, onDone }: { n: PhoneNotification; onDone: (sent: boolean) =>
   );
 }
 
+/** A real transfer: accept/decline, live progress from byte counts, paused, saved. */
+function FileLive({ t, onDone }: { t: Transfer; onDone: () => void }) {
+  const finish = useRef(onDone);
+  useEffect(() => {
+    finish.current = onDone;
+  });
+  useEffect(() => {
+    if (!t.done) return;
+    const timer = setTimeout(() => finish.current(), t.state === 'done' ? 1600 : 2200);
+    return () => clearTimeout(timer);
+  }, [t.done, t.state]);
+  const { title, body } = describe(t);
+
+  if (t.state === 'offered') {
+    return (
+      <div className={styles.row}>
+        <Icon name="file" size={16} />
+        <span className={`${styles.text} ${styles.ellipsis}`} title={t.name}>
+          {t.name} from {t.peerName}
+        </span>
+        <motion.button className={styles.ghost} onClick={() => void declineTransfer(t.id)} whileTap={{ scale: 0.9 }}>
+          Decline
+        </motion.button>
+        <motion.button className={styles.cta} onClick={() => void acceptTransfer(t.id)} whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.9 }}>
+          Accept
+        </motion.button>
+      </div>
+    );
+  }
+  const ok = t.state === 'done';
+  return (
+    <div className={styles.file}>
+      <span className={styles.text} title={body}>
+        {ok ? (
+          <>
+            <Icon name="check" size={14} className={styles.okIcon} /> Saved to Downloads
+          </>
+        ) : t.state === 'failed' ? (
+          title
+        ) : t.state === 'paused' ? (
+          <>Paused · {t.name} · resumes when {t.peerName} is back</>
+        ) : t.state === 'waiting' ? (
+          <>Waiting for {t.peerName} · {t.name}</>
+        ) : (
+          <>
+            {t.name} {t.direction === 'in' ? 'from' : 'to'} {t.peerName} · {Math.floor(t.progress * 100)}%
+          </>
+        )}
+        {!t.done && (
+          <button className={styles.inlineX} onClick={() => void cancelTransfer(t.id)} aria-label="Cancel transfer">
+            <Icon name="x" size={12} />
+          </button>
+        )}
+      </span>
+      <span className={styles.track}>
+        <motion.span
+          className={styles.fill}
+          data-done={ok}
+          data-paused={t.state === 'paused' || t.state === 'failed'}
+          initial={false}
+          animate={{ scaleX: t.progress }}
+          transition={spring.gentle}
+        />
+      </span>
+    </div>
+  );
+}
+
+/** Dev-preview animation (browser island toolbar). */
 function FileTransfer({ onDone }: { onDone: () => void }) {
   const [p, setP] = useState(0.18);
   const done = p >= 1;
@@ -176,7 +248,7 @@ function Expanded() {
   );
 }
 
-export function IslandContent({ state, onState, notification, fps, devicesLive }: Props) {
+export function IslandContent({ state, onState, notification, fps, devicesLive, transfer }: Props) {
   switch (state) {
     case 'idle':
       return <Idle live={devicesLive} />;
@@ -185,7 +257,11 @@ export function IslandContent({ state, onState, notification, fps, devicesLive }
     case 'reply':
       return <Reply n={notification} onDone={(sent) => onState(sent ? 'idle' : 'notification')} />;
     case 'file':
-      return <FileTransfer onDone={() => onState('idle')} />;
+      return transfer ? (
+        <FileLive t={transfer} onDone={() => onState('idle')} />
+      ) : (
+        <FileTransfer onDone={() => onState('idle')} />
+      );
     case 'extending':
       return (
         <Extending

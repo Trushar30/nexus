@@ -11,10 +11,12 @@ const Dashboard = lazy(() => import('./views/dashboard/Dashboard'));
 const IslandView = lazy(() => import('./views/island/IslandView'));
 const PanelView = lazy(() => import('./views/panel/PanelView'));
 const NexGallery = lazy(() => import('./views/nex/NexGallery'));
+const ToastView = lazy(() => import('./views/toast/ToastView'));
 
 function Route({ path }: { path: string }) {
   if (path.startsWith('/island')) return <IslandView />;
   if (path.startsWith('/panel')) return <PanelView />;
+  if (path.startsWith('/toast')) return <ToastView />;
   if (path.startsWith('/nex')) return <NexGallery />;
   return <Dashboard />;
 }
@@ -28,7 +30,8 @@ export function App() {
         <Route path={path} />
       </Suspense>
       <CommandPalette />
-      <Toaster />
+      {/* The island and toast windows show transfers themselves. */}
+      {!path.startsWith('/toast') && <Toaster transfers={!path.startsWith('/island')} />}
       {!isTauri && <DevSwitch path={path} />}
     </MotionConfig>
   );

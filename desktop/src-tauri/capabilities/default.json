@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Nexus windows: core IPC + event listening. App commands (get_devices, ...) need no permission.",
-  "windows": ["main", "island", "panel"],
+  "description": "Nexus windows: core IPC + event listening (incl. tauri://drag-drop). App commands need no permission; notifications and the file picker are driven from Rust.",
+  "windows": ["main", "island", "panel", "toast"],
   "permissions": ["core:default"]
 }

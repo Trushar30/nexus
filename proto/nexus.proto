@@ -74,10 +74,11 @@ message Pong {
 // ---------- clipboard ----------
 
 message ClipboardUpdate {
-  string text = 1;
-  string mime = 2;            // "text/plain" in phase 1
+  string text = 1;            // set when mime is "text/plain"
+  string mime = 2;            // "text/plain" or "image/png"
   string origin = 3;          // device id that produced the content
   uint64 seq = 4;             // monotonically increasing per origin
+  bytes data = 5;             // PNG bytes when mime is "image/png" (size-limited)
 }
 
 // ---------- notifications ----------
@@ -89,6 +90,7 @@ message Notification {
   string body = 4;
   repeated NotificationActionDef actions = 5;
   uint64 posted_at_ms = 6;
+  bool silent = 7;            // show without sound / banner (low priority)
 }
 
 message NotificationActionDef {
@@ -101,6 +103,15 @@ message NotificationAction {
   string notification_id = 1;
   string action_id = 2;       // "dismiss" or one of the defined actions
   string reply_text = 3;
+}
+
+// ---------- device status ----------
+
+// Sent to every paired peer on connect and whenever a value changes.
+message DeviceStatus {
+  bool dnd = 1;               // Do Not Disturb is on
+  bool dnd_sync = 2;          // the sender wants peers to mirror its DND state
+  uint64 dnd_changed_at_ms = 3; // last-writer-wins clock for DND sync (0 = never set)
 }
 
 // ---------- input ----------
@@ -133,6 +144,15 @@ message Key {
 }
 
 // ---------- files ----------
+//
+// 1. sender -> FileOffer (control stream)
+// 2. receiver -> FileAck{accepted, received_bytes = resume offset}   (or accepted=false)
+// 3. sender opens a QUIC uni stream: one length-prefixed Envelope{FileChunk{transfer_id,
+//    offset, data=empty}} header, then the raw file bytes from `offset` to the end.
+// 4. receiver -> FileAck{accepted, progress, received_bytes} progress acks, then one with done=true
+//    once the SHA-256 of the whole file matched (or accepted=false + error).
+// After a dropped connection the sender re-offers the same transfer_id; the receiver
+// answers with the size of its partial file and the stream resumes from there.
 
 message FileOffer {
   string transfer_id = 1;
@@ -153,6 +173,8 @@ message FileAck {
   bool accepted = 2;
   uint64 received_bytes = 3;
   string error = 4;
+  bool done = 5;              // complete and SHA-256 verified
+  bool progress = 6;          // a progress report (received_bytes so far), not an accept
 }
 
 // ---------- commands ----------
@@ -193,5 +215,6 @@ message Envelope {
     FileChunk file_chunk = 20;
     FileAck file_ack = 21;
     Command command = 22;
+    DeviceStatus status = 23;
   }
 }

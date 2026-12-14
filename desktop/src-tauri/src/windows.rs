@@ -6,6 +6,9 @@
 //!            always-on-top, top-centre, no taskbar entry.
 //! - `panel`  quick panel (`/panel`): borderless, transparent, next to the tray icon,
 //!            hides when it loses focus.
+//! - `toast`  Windows/Linux notification surface (`/toast`): borderless, transparent,
+//!            always-on-top stack above the tray corner; notifications with quick reply
+//!            and file offers/progress. macOS uses the island for this instead.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -18,6 +21,16 @@ use tauri::{
 pub const MAIN: &str = "main";
 pub const ISLAND: &str = "island";
 pub const PANEL: &str = "panel";
+pub const TOAST: &str = "toast";
+
+/// The transient notification/file surface for this OS.
+pub fn surface() -> &'static str {
+    if cfg!(target_os = "macos") {
+        ISLAND
+    } else {
+        TOAST
+    }
+}
 
 /// When the panel last hid itself on focus loss (ms). Clicking the tray icon while the panel
 /// is open first blurs it; without this the same click would immediately reopen it.
@@ -32,6 +45,8 @@ const ISLAND_W: f64 = 520.0;
 const ISLAND_H: f64 = 200.0;
 const PANEL_W: f64 = 384.0;
 const PANEL_H: f64 = 600.0;
+const TOAST_W: f64 = 392.0;
+const TOAST_H: f64 = 360.0;
 
 /// Gap between the island window's top edge and the top of the screen, in physical px.
 /// On a notched MacBook the island pill sits in the notch band, 1 px shy of the screen
@@ -52,6 +67,7 @@ pub fn ensure<R: Runtime>(app: &AppHandle<R>, label: &str) -> tauri::Result<Webv
     match label {
         ISLAND => build_island(app),
         PANEL => build_panel(app),
+        TOAST => build_toast(app),
         _ => build_main(app, false),
     }
 }
@@ -127,6 +143,42 @@ fn build_panel<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>
     Ok(w)
 }
 
+fn build_toast<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<WebviewWindow<R>> {
+    let w = WebviewWindowBuilder::new(app, TOAST, url("toast"))
+        .title("Nexus")
+        .inner_size(TOAST_W, TOAST_H)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .focused(false)
+        .visible(false)
+        .build()?;
+    place_toast(&w)?;
+    let w2 = w.clone();
+    w.on_window_event(move |e| {
+        if let WindowEvent::CloseRequested { api, .. } = e {
+            api.prevent_close();
+            let _ = w2.hide();
+        }
+    });
+    Ok(w)
+}
+
+/// Bottom-right of the primary monitor's work area (above the taskbar / tray).
+fn place_toast<R: Runtime>(w: &WebviewWindow<R>) -> tauri::Result<()> {
+    let Some(m) = w.primary_monitor()? else { return Ok(()) };
+    let scale = m.scale_factor();
+    let wa = m.work_area();
+    let (tw, th) = ((TOAST_W * scale).round() as i32, (TOAST_H * scale).round() as i32);
+    let margin = (12.0 * scale).round() as i32;
+    let x = wa.position.x + wa.size.width as i32 - tw - margin;
+    let y = wa.position.y + wa.size.height as i32 - th - margin;
+    w.set_position(Position::Physical(PhysicalPosition::new(x, y)))
+}
+
 /// Top-centre of the primary monitor.
 fn place_island<R: Runtime>(w: &WebviewWindow<R>) -> tauri::Result<()> {
     let Some(m) = w.primary_monitor()? else { return Ok(()) };
@@ -197,7 +249,8 @@ pub fn place_panel<R: Runtime>(w: &WebviewWindow<R>, tray: Option<Rect>) -> taur
 pub fn show<R: Runtime>(app: &AppHandle<R>, label: &str) -> tauri::Result<()> {
     let w = ensure(app, label)?;
     w.show()?;
-    if label != ISLAND {
+    // Transient surfaces must not steal focus from what the user is typing in.
+    if label != ISLAND && label != TOAST {
         w.set_focus()?;
     }
     Ok(())
