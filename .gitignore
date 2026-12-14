@@ -29,3 +29,6 @@ Thumbs.db
 *.db
 *.db-wal
 *.db-shm
+
+# Tauri generated ACL schemas
+desktop/src-tauri/gen/

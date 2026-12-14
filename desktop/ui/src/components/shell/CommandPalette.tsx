@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { COMMANDS, runCommand, type Command } from '../../lib/actions';
 import { fuzzyScore } from '../../lib/fuzzy';
 import { spring } from '../../lib/motion';
+import { isTauri } from '../../lib/bridge';
 import { paletteStore } from '../../lib/ui';
 import { Icon } from '../ui/Icon';
 import styles from './CommandPalette.module.css';
@@ -29,6 +30,10 @@ function useResults(query: string) {
   }, [query]);
 }
 
+interface TauriEvents {
+  event: { listen<T>(event: string, cb: (e: { payload: T }) => void): Promise<() => void> };
+}
+
 /** Global ⌘K / Ctrl+K launcher. */
 export function CommandPalette() {
   const open = paletteStore.use((s) => s);
@@ -42,6 +47,24 @@ export function CommandPalette() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Desktop app: the global shortcut (Cmd+K on macOS, Ctrl+Space on Windows) arrives from
+  // Rust as `nexus://palette` ("open" | "toggle"), or as ?palette=1 on a fresh window.
+  useEffect(() => {
+    if (!isTauri) return;
+    if (new URLSearchParams(window.location.search).has('palette')) paletteStore.set(true);
+    const t = (window as unknown as { __TAURI__?: TauriEvents }).__TAURI__;
+    if (!t) return;
+    let off: (() => void) | undefined;
+    let cancelled = false;
+    void t.event
+      .listen<string>('nexus://palette', (e) => paletteStore.set((o) => (e.payload === 'open' ? true : !o)))
+      .then((fn) => (cancelled ? fn() : (off = fn)));
+    return () => {
+      cancelled = true;
+      off?.();
+    };
   }, []);
 
   return (

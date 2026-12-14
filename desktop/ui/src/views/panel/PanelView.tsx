@@ -2,7 +2,8 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { NexPixel } from '../../components/nex/NexPixel';
 import { Icon } from '../../components/ui/Icon';
-import type { Device, NexusBridge } from '../../lib/bridge';
+import { isTauri, type Device, type NexusBridge } from '../../lib/bridge';
+import { hideWindow, useTransparentWindow } from '../../lib/desktop';
 import { useLive } from '../../lib/hooks';
 import { nexStore } from '../../lib/ui';
 import { QuickPanel } from './QuickPanel';
@@ -21,6 +22,18 @@ export default function PanelView() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  useTransparentWindow(isTauri);
+
+  // Desktop app: the panel window is the flyout; closing hides the window.
+  if (isTauri) {
+    const mac = navigator.userAgent.includes('Mac');
+    return (
+      <div className={styles.bare} data-edge={mac ? 'top' : 'bottom'}>
+        <QuickPanel devices={devices} onClose={() => hideWindow('panel')} />
+      </div>
+    );
+  }
 
   return (
     <div className={styles.screen}>

@@ -9,7 +9,10 @@
     "preview": "vite preview",
     "lint": "eslint .",
     "typecheck": "tsc -b",
-    "screens": "node scripts/screens.mjs"
+    "screens": "node scripts/screens.mjs",
+    "tauri": "cd .. && tauri",
+    "app:dev": "cd .. && tauri dev",
+    "app:build": "cd .. && tauri build"
   },
   "dependencies": {
     "@fontsource/doto": "^5.2.0",
@@ -21,6 +24,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.30.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",

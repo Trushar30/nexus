@@ -57,7 +57,8 @@ or Command.
 | `core/examples/node.rs` | CLI demo node |
 | `core/tests/two_nodes.rs` | end-to-end test over real QUIC on loopback |
 | `design/` | Nexus Fusion tokens (`tokens.json`) + generated CSS / Compose / SwiftUI |
-| `desktop/` | macOS + Windows shells (`desktop/ui` is the dashboard UI) |
+| `desktop/src-tauri/` | Tauri 2 desktop app: tray/menu-bar host embedding `nexus-core`, three windows, global shortcut |
+| `desktop/ui/` | the web UI (dashboard, island, quick panel) served by the Tauri app; runs on a mock bridge in a browser |
 | `android/` | phone + TV apps (later phases) |
 | `nex/` | the Nex insight engine (Phase 5) |
 
@@ -138,6 +139,48 @@ default `<tmp>/nexus-demo/<name>`), `--system-clipboard` (real OS clipboard, bui
 `cargo run --features arboard --example node -- ...`). Pairings persist: restart both
 nodes and they reconnect by themselves with the pinned certificate.
 
+## Desktop app (Tauri)
+
+`desktop/src-tauri` is a Tauri 2 app that runs the `nexus-core` node in-process and serves
+`desktop/ui`. It lives in the menu bar (macOS) / system tray (Windows): **Open**, **Quick
+Panel**, **Quit**. Windows are created hidden and only shown on demand: the dashboard opens
+at launch (skip it with `--background`), the quick panel opens from the tray, the island
+appears when a notification arrives. **Cmd+K** (macOS) / **Ctrl+Space** (Windows) opens the
+command palette from anywhere.
+
+Prerequisites: Rust (above) and Node.js 20+.
+
+```bash
+cd nexus/desktop/ui
+npm install
+npm run tauri dev          # dev: Vite on :1420 + the app with hot reload
+npm run tauri build        # installers in desktop/src-tauri/target/release/bundle/
+```
+
+- **macOS** produces `bundle/macos/Nexus.app` and `bundle/dmg/Nexus_0.1.0_aarch64.dmg`.
+  The build is unsigned: on first launch right-click the app → Open (or
+  `xattr -dr com.apple.quarantine /Applications/Nexus.app`).
+- **Windows** produces `bundle/msi/Nexus_0.1.0_x64_en-US.msi` and
+  `bundle/nsis/Nexus_0.1.0_x64-setup.exe` (needs the WebView2 runtime, preinstalled on
+  Windows 11). Allow Nexus through the firewall on **Private** networks.
+- **Linux** (dev only): `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev
+  librsvg2-dev libxdo-dev libssl-dev` first.
+
+Environment knobs: `NEXUS_PORT=47000` (fixed QUIC port for firewalls/Tailscale),
+`NEXUS_NO_MDNS=1` (no multicast), `RUST_LOG=debug`. Identity and pairings live in the OS app
+data dir (`~/Library/Application Support/in.charusat.rush.nexus/core`,
+`%APPDATA%\in.charusat.rush.nexus\core`). CI (`.github/workflows/build.yml`) builds the
+.dmg on `macos-14` and the .msi/.exe on `windows-latest` and uploads them as artifacts.
+
+**UI ↔ core.** Every method of `desktop/ui/src/lib/tauriBridge.ts` is a Rust command and every
+`listen()` is a `nexus://<event>` emit (`devices`, `routes`, `stats`, `activity`,
+`notification`, `transfer`), all driven by the core's event bus (no polling). Extra commands
+for the pairing UI: `this_device`, `list_peers`, `arm_pairing`, `pair_with`, `unpair`,
+`connect_addr`, `ping_all`, `push_clipboard`, `show_window`, `hide_window`,
+`toggle_panel`; pairing progress is emitted as `nexus://pairing`. Until a pairing screen
+exists, pair with the CLI demo node or from the dev tools console:
+`await __TAURI__.core.invoke('pair_with', { peer: 'hp', code: '482913' })`.
+
 ## Known limits
 
 - **DRM black screen.** Netflix, Prime Video, Disney+ and other HDCP/Widevine-protected
@@ -154,6 +197,13 @@ nodes and they reconnect by themselves with the pinned certificate.
   **Tailscale** on every device and connect by Tailscale IP: `--no-mdns`, then
   `/connect 100.x.y.z:47000` (use a fixed `--port`). After the first connection the address
   is remembered.
+- **Desktop app, step 1.** Not yet real: battery levels, frame rate (reported as 0), routes
+  (extend / cast / control are P2-P4), Nex insights, and file *bytes* (the app sends a
+  `FileOffer` to the peer, no data yet). Local clipboard changes are pushed on demand
+  (palette → Clipboard history) until the native watchers land; remote clipboard text is
+  written to the OS clipboard. The island window does not yet pass clicks through its
+  transparent area. On macOS **Cmd+K is taken globally** while Nexus runs (it shadows Cmd+K
+  in other apps).
 - **Phase 1 specifics.** Clipboard sync is plain text only. The core receives clipboard
   changes from platform watchers through `clipboard_changed()`; the native watchers
   (NSPasteboard, `AddClipboardFormatListener`, Android `OnPrimaryClipChangedListener`) ship

@@ -67,10 +67,13 @@ jobs:
         if: hashFiles('desktop/src-tauri/tauri.conf.json') != ''
         run: npm ci --prefix desktop/ui
 
+      # Uses the @tauri-apps/cli pinned in desktop/ui/package-lock.json. The CLI runs from
+      # desktop/ (the "tauri" script cd's there), builds the UI via beforeBuildCommand and
+      # bundles .app + .dmg on macos-14, .msi (WiX) + .exe (NSIS) on windows-latest.
+      # Unsigned builds; macOS signing/notarization needs APPLE_* secrets later.
       - name: Tauri build (installers)
         if: hashFiles('desktop/src-tauri/tauri.conf.json') != ''
-        working-directory: desktop
-        run: npx --yes @tauri-apps/cli@^2 build
+        run: npm --prefix desktop/ui run tauri -- build
 
       - name: Upload installers
         if: hashFiles('desktop/src-tauri/tauri.conf.json') != ''
@@ -88,7 +91,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: core
+          workspaces: |
+            core
+            desktop/src-tauri
 
       - name: Test nexus-core
         working-directory: core
@@ -97,6 +102,18 @@ jobs:
       - name: Check optional features compile
         working-directory: core
         run: cargo check --all-targets --features uniffi
+
+      # ---- Tauri shell: keep the cross-platform code compiling + its tests green on Linux ----
+      - name: Install Tauri Linux deps
+        if: hashFiles('desktop/src-tauri/tauri.conf.json') != ''
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+
+      - name: Test desktop shell (src-tauri)
+        if: hashFiles('desktop/src-tauri/tauri.conf.json') != ''
+        working-directory: desktop/src-tauri
+        run: cargo test
 
       # ---- Android app: runs only once the Gradle project exists ----
       - name: Set up JDK 17

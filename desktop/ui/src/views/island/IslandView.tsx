@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
 import { useState } from 'react';
-import type { MeshStats, NexusBridge, PhoneNotification } from '../../lib/bridge';
+import { isTauri, type Device, type MeshStats, type NexusBridge, type PhoneNotification } from '../../lib/bridge';
+import { useTransparentWindow } from '../../lib/desktop';
 import { useBridgeEvent, useLive } from '../../lib/hooks';
 import { spring } from '../../lib/motion';
 import { Island } from './Island';
@@ -8,6 +9,8 @@ import { ISLAND_STATES, type IslandState } from './islandTypes';
 import styles from './IslandView.module.css';
 
 const loadStats = (b: NexusBridge) => b.getStats();
+const loadDevices = (b: NexusBridge) => b.getDevices();
+const NO_DEVICES: Device[] = [];
 const NO_STATS: MeshStats = { latencyMs: 0, latencyHistory: [], fps: 60 };
 const DEFAULT_NOTE: PhoneNotification = { id: 'n0', app: 'WhatsApp', from: 'Mom', text: 'Dinner at 9?' };
 
@@ -42,14 +45,27 @@ export default function IslandView() {
     setState((s) => (s === 'idle' ? 'notification' : s));
   });
 
+  const devices = useLive('devices', loadDevices, NO_DEVICES);
+  useTransparentWindow(isTauri);
+
   const active = state === 'reply' ? 'notification' : state;
+  const live = isTauri ? devices.filter((d) => d.status === 'live').length : 4;
+
+  // Desktop app: the island window is the island, on a transparent background.
+  if (isTauri) {
+    return (
+      <div className={styles.bare}>
+        <Island state={state} onState={setState} notification={note} fps={stats.fps} devicesLive={live} />
+      </div>
+    );
+  }
 
   return (
     <div className={styles.screen}>
       <div className={styles.wallpaper} aria-hidden />
       <MenuBar />
       <div className={styles.stage}>
-        <Island state={state} onState={setState} notification={note} fps={stats.fps} devicesLive={4} />
+        <Island state={state} onState={setState} notification={note} fps={stats.fps} devicesLive={live} />
       </div>
 
       <div className={styles.caption}>
