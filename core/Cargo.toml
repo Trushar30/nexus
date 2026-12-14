@@ -1,0 +1,52 @@
+[package]
+name = "nexus-core"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Nexus core: discovery, pairing, QUIC transport and sync engines for a personal device mesh"
+build = "build.rs"
+
+# Standalone workspace so sibling projects (desktop/ui etc.) never get pulled in.
+[workspace]
+
+[lib]
+name = "nexus_core"
+path = "src/lib.rs"
+
+[features]
+default = []
+# Real OS clipboard via arboard (needs a desktop session; off for headless/CI builds).
+arboard = ["dep:arboard"]
+# Marks the FFI surface that will be exported through UniFFI to Swift/Kotlin later.
+uniffi = []
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
+tokio-util = { version = "0.7", features = ["codec"] }
+futures = "0.3"
+bytes = "1"
+quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring", "log"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "logging"] }
+rcgen = "0.13"
+prost = "0.13"
+mdns-sd = "0.13"
+spake2 = "0.4"
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = "0.10"
+hkdf = "0.12"
+hmac = "0.12"
+rand = "0.8"
+hex = "0.4"
+thiserror = "1"
+tracing = "0.1"
+arboard = { version = "3", optional = true, default-features = false }
+
+[build-dependencies]
+prost-build = "0.13"
+protoc-bin-vendored = "3"
+
+[dev-dependencies]
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tempfile = "3"
+anyhow = "1"
+tokio = { version = "1", features = ["io-std"] }

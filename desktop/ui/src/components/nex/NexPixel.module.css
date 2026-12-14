@@ -1,0 +1,59 @@
+.tile {
+  --size: 48px;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--size);
+  height: var(--size);
+  border-radius: calc(var(--size) * 0.24);
+  background:
+    linear-gradient(118deg, transparent 52%, rgb(255 255 255 / 0.055) 52.5%, transparent 78%),
+    radial-gradient(120% 90% at 30% 0%, #1e1e22 0%, #0a0a0b 60%, #050506 100%);
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 0.09),
+    inset 0 1px 0 rgb(255 255 255 / 0.12),
+    0 calc(var(--size) * 0.08) calc(var(--size) * 0.2) -4px rgb(0 0 0 / 0.6);
+  overflow: hidden;
+  padding: 0;
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+button.tile:hover {
+  transform: translateY(-1px) scale(1.02);
+}
+
+button.tile:active {
+  transform: scale(0.96);
+}
+
+.small {
+  border-radius: calc(var(--size) * 0.26);
+  box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 0.18);
+}
+
+.bare {
+  background: none;
+  box-shadow: none;
+}
+
+.canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.led {
+  position: absolute;
+  right: calc(var(--size) * 0.075);
+  bottom: calc(var(--size) * 0.075);
+  width: max(2px, calc(var(--size) * 0.035));
+  height: max(2px, calc(var(--size) * 0.035));
+  border-radius: 50%;
+  background: var(--orange);
+  box-shadow: 0 0 calc(var(--size) * 0.04) var(--orange);
+}
+
+.tile[data-state='sleep'] .led {
+  opacity: 0.35;
+}

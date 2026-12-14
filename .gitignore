@@ -1,0 +1,31 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Node / desktop UI
+node_modules/
+dist/
+.vite/
+
+# Android / Gradle
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+
+# Xcode / Swift
+DerivedData/
+*.xcuserstate
+.build/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local runtime data
+*.db
+*.db-wal
+*.db-shm

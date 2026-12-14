@@ -1,0 +1,123 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  desktop:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macos (apple silicon)
+            os: macos-14
+            artifact: nexus-macos-arm64
+            bin: node
+            bundles: |
+              desktop/src-tauri/target/release/bundle/dmg/*.dmg
+              desktop/src-tauri/target/release/bundle/macos/*.app
+          - name: windows
+            os: windows-latest
+            artifact: nexus-windows-x64
+            bin: node.exe
+            bundles: |
+              desktop/src-tauri/target/release/bundle/msi/*.msi
+              desktop/src-tauri/target/release/bundle/nsis/*.exe
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core
+            desktop/src-tauri
+
+      - name: Build nexus-core + demo node (release)
+        working-directory: core
+        run: cargo build --release --example node
+
+      - name: Test nexus-core
+        working-directory: core
+        run: cargo test --release
+
+      - name: Upload demo node
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-node
+          path: core/target/release/examples/${{ matrix.bin }}
+          if-no-files-found: error
+
+      # ---- Tauri desktop app: runs only once desktop/src-tauri exists ----
+      - name: Set up Node.js
+        if: hashFiles('desktop/src-tauri/tauri.conf.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: desktop/ui/package-lock.json
+
+      - name: Install UI dependencies
+        if: hashFiles('desktop/src-tauri/tauri.conf.json') != ''
+        run: npm ci --prefix desktop/ui
+
+      - name: Tauri build (installers)
+        if: hashFiles('desktop/src-tauri/tauri.conf.json') != ''
+        working-directory: desktop
+        run: npx --yes @tauri-apps/cli@^2 build
+
+      - name: Upload installers
+        if: hashFiles('desktop/src-tauri/tauri.conf.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-installer
+          path: ${{ matrix.bundles }}
+          if-no-files-found: warn
+
+  linux-android:
+    name: linux tests + android
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+
+      - name: Test nexus-core
+        working-directory: core
+        run: cargo test
+
+      - name: Check optional features compile
+        working-directory: core
+        run: cargo check --all-targets --features uniffi
+
+      # ---- Android app: runs only once the Gradle project exists ----
+      - name: Set up JDK 17
+        if: hashFiles('android/gradlew') != ''
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Gradle assembleDebug
+        if: hashFiles('android/gradlew') != ''
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload APKs
+        if: hashFiles('android/gradlew') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexus-android-debug-apk
+          path: android/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn

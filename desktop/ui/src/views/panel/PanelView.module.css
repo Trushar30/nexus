@@ -1,0 +1,143 @@
+.screen {
+  position: relative;
+  height: 100vh;
+  min-height: 680px;
+  overflow: hidden;
+  isolation: isolate;
+  background: #0a1730;
+}
+
+.wallpaper {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(60% 70% at 30% 40%, #1e4bb8 0%, transparent 70%),
+    radial-gradient(50% 60% at 75% 70%, #0c2f7a 0%, transparent 70%),
+    linear-gradient(160deg, #10284f, #06142b);
+  overflow: hidden;
+}
+
+.bloom,
+.bloom2 {
+  position: absolute;
+  width: 60vw;
+  height: 60vw;
+  border-radius: 50%;
+  filter: blur(60px);
+  opacity: 0.6;
+  will-change: transform;
+}
+
+.bloom {
+  left: 4%;
+  top: 2%;
+  background: radial-gradient(circle, #3a7bff 0%, transparent 60%);
+  animation: float 22s var(--ease) infinite alternate;
+}
+
+.bloom2 {
+  right: -16%;
+  bottom: -30%;
+  background: radial-gradient(circle, #2a5fe0 0%, transparent 60%);
+  animation: float 28s var(--ease) infinite alternate-reverse;
+}
+
+@keyframes float {
+  to {
+    transform: translate3d(6%, 5%, 0) scale(1.1);
+  }
+}
+
+.caption {
+  position: absolute;
+  top: 38%;
+  left: 0;
+  right: 380px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.caption h1 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 34px;
+  letter-spacing: 0.04em;
+  color: rgb(255 255 255 / 0.9);
+}
+
+.caption p {
+  margin: 12px 0 0;
+  color: rgb(255 255 255 / 0.65);
+}
+
+.taskbar {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 5;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 48px;
+  background: rgb(28 28 30 / 0.85);
+  backdrop-filter: blur(30px) saturate(1.4);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.apps {
+  display: flex;
+  gap: 10px;
+}
+
+.apps i {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: linear-gradient(140deg, #4c8dff, #1f5ad6);
+  opacity: 0.85;
+}
+
+.apps i[data-i='0'] {
+  background: linear-gradient(140deg, #5ea4ff, #2f6bff);
+}
+
+.apps i[data-i='1'],
+.apps i[data-i='4'] {
+  background: #3a3a40;
+}
+
+.apps i[data-i='3'] {
+  background: linear-gradient(140deg, #ffd65c, #f0a020);
+}
+
+.tray {
+  position: absolute;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #ddd;
+}
+
+.trayIcon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 6px;
+  transition: background var(--dur-fast) var(--ease);
+}
+
+.trayIcon:hover,
+.trayIcon[data-open='true'] {
+  background: rgb(255 255 255 / 0.1);
+}
+
+.clock {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 12px;
+  line-height: 1.3;
+}

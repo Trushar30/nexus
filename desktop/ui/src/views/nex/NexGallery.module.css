@@ -1,0 +1,53 @@
+.page {
+  min-height: 100vh;
+  padding: 40px 48px 80px;
+  background: radial-gradient(70% 60% at 50% 0%, #1b1b1e, var(--bg));
+}
+
+.title {
+  margin: 0 0 36px;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 34px;
+  letter-spacing: 0.08em;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 36px 24px;
+  justify-items: center;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  margin: 0;
+}
+
+.small {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.cell figcaption {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--muted);
+  text-transform: capitalize;
+}
+
+.counter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  margin: 48px auto 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}

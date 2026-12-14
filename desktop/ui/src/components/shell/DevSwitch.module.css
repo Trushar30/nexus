@@ -1,0 +1,67 @@
+.switch {
+  position: fixed;
+  left: 8px;
+  bottom: 8px;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 2px;
+  border-radius: var(--r-pill);
+  background: rgb(18 18 20 / 0.85);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 0 0 1px var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow: hidden;
+}
+
+.tag {
+  padding: 0 8px;
+  color: var(--faint);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+/* Collapsed to a small "mock" tag until hovered, so it never covers the UI. */
+.links {
+  display: flex;
+  gap: 2px;
+  max-width: 0;
+  opacity: 0;
+  transition:
+    max-width var(--dur) var(--ease),
+    opacity var(--dur) var(--ease);
+}
+
+.switch:hover .links,
+.switch:focus-within .links {
+  max-width: 360px;
+  opacity: 1;
+}
+
+.item {
+  position: relative;
+  padding: 4px 10px;
+  border-radius: var(--r-pill);
+  color: var(--muted);
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.item:hover {
+  color: var(--text);
+}
+
+.item span:last-child {
+  position: relative;
+}
+
+.active {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-pill);
+  background: #2a2a2e;
+}

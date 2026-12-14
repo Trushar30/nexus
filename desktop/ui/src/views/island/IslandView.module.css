@@ -1,0 +1,130 @@
+.screen {
+  position: relative;
+  height: 100vh;
+  min-height: 560px;
+  overflow: hidden;
+  isolation: isolate;
+  background: #0c0f16;
+}
+
+.wallpaper {
+  position: absolute;
+  inset: -20%;
+  z-index: -1;
+  background:
+    radial-gradient(30% 40% at 30% 30%, rgb(214 122 48 / 0.75), transparent 70%),
+    radial-gradient(28% 36% at 70% 26%, rgb(190 98 40 / 0.55), transparent 70%),
+    radial-gradient(45% 60% at 85% 75%, rgb(30 58 110 / 0.8), transparent 70%),
+    radial-gradient(50% 60% at 15% 85%, rgb(16 26 52 / 0.95), transparent 70%),
+    #0d1119;
+  animation: drift 30s var(--ease) infinite alternate;
+}
+
+@keyframes drift {
+  to {
+    transform: translate3d(3%, 2%, 0) scale(1.06);
+  }
+}
+
+.menubar {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 32px;
+  padding: 0 18px;
+  font-size: 13px;
+  color: rgb(255 255 255 / 0.85);
+  background: rgb(10 10 14 / 0.25);
+  backdrop-filter: blur(20px);
+}
+
+.menuLeft,
+.menuRight {
+  display: flex;
+  gap: 18px;
+}
+
+.menuLeft b {
+  font-weight: 600;
+}
+
+.stage {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+}
+
+.caption {
+  position: absolute;
+  top: 44%;
+  left: 0;
+  right: 0;
+  text-align: center;
+  pointer-events: none;
+}
+
+.caption h1 {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 40px;
+  letter-spacing: 0.04em;
+  color: rgb(255 255 255 / 0.85);
+}
+
+.caption p {
+  margin: 12px 0 0;
+  color: rgb(255 255 255 / 0.6);
+}
+
+.toolbar {
+  position: absolute;
+  top: calc(44% + 120px);
+  left: 50%;
+  translate: -50% 0;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--r-pill);
+  background: rgb(14 14 16 / 0.75);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+
+.tag {
+  padding: 0 10px 0 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--faint);
+}
+
+.tool {
+  position: relative;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  color: #c9c9ce;
+}
+
+.tool[aria-pressed='true'] {
+  color: var(--orange-ink);
+}
+
+.tool span:last-child {
+  position: relative;
+}
+
+.toolBg {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-pill);
+  background: var(--orange);
+}

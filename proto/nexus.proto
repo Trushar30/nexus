@@ -1,0 +1,197 @@
+// Nexus wire protocol, v1.
+// Every message on a Nexus stream is one length-delimited `Envelope`.
+syntax = "proto3";
+
+package nexus.v1;
+
+// ---------- identity & session ----------
+
+enum DeviceKind {
+  DEVICE_KIND_UNSPECIFIED = 0;
+  MAC = 1;
+  WINDOWS = 2;
+  PHONE = 3;
+  TV = 4;
+}
+
+enum Capability {
+  CAPABILITY_UNSPECIFIED = 0;
+  CLIPBOARD = 1;
+  NOTIFICATIONS = 2;
+  INPUT_SOURCE = 3;   // can send pointer/keyboard (air mouse, remote desktop client)
+  INPUT_SINK = 4;     // can inject pointer/keyboard
+  FILES = 5;
+  SCREEN_SOURCE = 6;  // can capture/stream its screen
+  SCREEN_SINK = 7;    // can display a stream (TV extend)
+}
+
+message DeviceInfo {
+  string id = 1;              // first 16 bytes of SHA-256(cert DER), hex
+  string name = 2;
+  DeviceKind kind = 3;
+  repeated Capability capabilities = 4;
+  string os_version = 5;
+  string app_version = 6;
+}
+
+// First message each side sends on the control stream.
+message Hello {
+  DeviceInfo device = 1;
+  uint32 protocol_version = 2;
+}
+
+// ---------- pairing (SPAKE2 over a 6-digit code) ----------
+
+message PairRequest {
+  DeviceInfo device = 1;
+  bytes spake_msg = 2;        // SPAKE2 side A message
+}
+
+// Sent twice: responder -> initiator (spake_msg + mac), then initiator -> responder (mac only).
+// mac = HMAC-SHA256(K_confirm, role || fp_initiator || fp_responder), binding the code to
+// the TLS certificates each side actually saw, which defeats MITM.
+message PairConfirm {
+  DeviceInfo device = 1;
+  bytes spake_msg = 2;
+  bytes mac = 3;
+  bool ok = 4;
+  string error = 5;
+}
+
+// ---------- liveness ----------
+
+message Ping {
+  uint64 nonce = 1;
+  uint64 sent_at_us = 2;      // sender wall clock, unix micros
+}
+
+message Pong {
+  uint64 nonce = 1;
+  uint64 ping_sent_at_us = 2; // echoed from Ping
+  uint64 pong_sent_at_us = 3;
+}
+
+// ---------- clipboard ----------
+
+message ClipboardUpdate {
+  string text = 1;
+  string mime = 2;            // "text/plain" in phase 1
+  string origin = 3;          // device id that produced the content
+  uint64 seq = 4;             // monotonically increasing per origin
+}
+
+// ---------- notifications ----------
+
+message Notification {
+  string id = 1;
+  string app = 2;
+  string title = 3;
+  string body = 4;
+  repeated NotificationActionDef actions = 5;
+  uint64 posted_at_ms = 6;
+}
+
+message NotificationActionDef {
+  string id = 1;
+  string label = 2;
+  bool accepts_text = 3;      // inline reply
+}
+
+message NotificationAction {
+  string notification_id = 1;
+  string action_id = 2;       // "dismiss" or one of the defined actions
+  string reply_text = 3;
+}
+
+// ---------- input ----------
+
+message InputEvent {
+  oneof event {
+    MouseMove mouse_move = 1;
+    MouseButton mouse_button = 2;
+    Scroll scroll = 3;
+    Key key = 4;
+  }
+}
+
+message MouseMove { float dx = 1; float dy = 2; }
+
+enum Button {
+  BUTTON_UNSPECIFIED = 0;
+  LEFT = 1;
+  RIGHT = 2;
+  MIDDLE = 3;
+}
+
+message MouseButton { Button button = 1; bool pressed = 2; }
+message Scroll { float dx = 1; float dy = 2; }
+message Key {
+  uint32 code = 1;            // USB HID usage code
+  bool pressed = 2;
+  uint32 modifiers = 3;       // bitmask: 1 shift, 2 ctrl, 4 alt, 8 meta
+  string text = 4;            // optional committed text (IME)
+}
+
+// ---------- files ----------
+
+message FileOffer {
+  string transfer_id = 1;
+  string name = 2;
+  uint64 size = 3;
+  string mime = 4;
+  bytes sha256 = 5;
+}
+
+message FileChunk {
+  string transfer_id = 1;
+  uint64 offset = 2;
+  bytes data = 3;
+}
+
+message FileAck {
+  string transfer_id = 1;
+  bool accepted = 2;
+  uint64 received_bytes = 3;
+  string error = 4;
+}
+
+// ---------- commands ----------
+
+enum CommandKind {
+  COMMAND_KIND_UNSPECIFIED = 0;
+  EXTEND_TO_TV = 1;
+  STOP = 2;
+  CONTROL_DEVICE = 3;
+  RELEASE_CONTROL = 4;
+  LOCK_SCREEN = 5;
+  FIND_DEVICE = 6;
+}
+
+message Command {
+  CommandKind kind = 1;
+  string target_device = 2;
+  map<string, string> args = 3;
+}
+
+// ---------- envelope ----------
+
+message Envelope {
+  uint64 id = 1;
+  string from = 2;
+  uint64 ts_ms = 3;
+  oneof payload {
+    Hello hello = 10;
+    PairRequest pair_request = 11;
+    PairConfirm pair_confirm = 12;
+    Ping ping = 13;
+    Pong pong = 14;
+    ClipboardUpdate clipboard = 15;
+    Notification notification = 16;
+    NotificationAction notification_action = 17;
+    InputEvent input = 18;
+    FileOffer file_offer = 19;
+    FileChunk file_chunk = 20;
+    FileAck file_ack = 21;
+    Command command = 22;
+  }
+}
